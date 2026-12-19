@@ -1,0 +1,1276 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Seni Çok Seviyorum</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b0e1d;
+      font-family: 'Courier New', Courier, monospace;
+      color: #fff4f8;
+    }
+
+    #app {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #161b33 0%, #0b0e1d 70%, #060812 100%);
+    }
+
+    #game-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      max-width: 450px;
+      max-height: 800px;
+      aspect-ratio: 9 / 16;
+      overflow: hidden;
+      border-radius: 18px;
+      background: #0b0e1d;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 224, 240, 0.14);
+      cursor: pointer;
+    }
+
+    @media (max-width: 480px) {
+      #game-wrap {
+        max-width: 100vw;
+        max-height: 100dvh;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: -moz-crisp-edges;
+      image-rendering: -webkit-crisp-edges;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    /* Subtle indie scanlines */
+    .scanlines {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.015) 0px,
+        rgba(255, 255, 255, 0.015) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+      z-index: 4;
+    }
+
+    #music-btn {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 20;
+      padding: 7px 12px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(255, 228, 240, 0.4);
+      background: rgba(11, 14, 29, 0.72);
+      color: #ffe8f2;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: 13px;
+      font-weight: bold;
+      cursor: pointer;
+      backdrop-filter: blur(4px);
+      transition: transform 0.15s ease, background-color 0.2s ease;
+    }
+
+    #music-btn:hover {
+      background: rgba(29, 36, 68, 0.9);
+      transform: scale(1.04);
+    }
+
+    #music-btn.is-on {
+      border-color: #ffbcd9;
+      background: rgba(88, 36, 66, 0.8);
+      color: #fff2f8;
+    }
+
+    #hint-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 12px;
+      z-index: 15;
+      text-align: center;
+      pointer-events: none;
+      font-size: 13px;
+      font-weight: bold;
+      letter-spacing: 0.4px;
+      color: rgba(255, 236, 244, 0.82);
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+      animation: hintPulse 2.2s ease-in-out infinite;
+    }
+
+    @keyframes hintPulse {
+      0%, 100% { opacity: 0.48; }
+      50% { opacity: 0.98; }
+    }
+
+    #error-box {
+      display: none;
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      z-index: 9999;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: #4f1028;
+      border: 2px solid #ff9ec4;
+      color: #fff2f7;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: 13px;
+      white-space: pre-wrap;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="game-wrap" role="application" aria-label="Sevgilime 13 Sahnede Piksel Hikaye Oyunu">
+      <canvas id="game-canvas"></canvas>
+      <div class="scanlines"></div>
+      <button id="music-btn" type="button" aria-label="Gitar müziğini aç veya kapat">♪ Gitar</button>
+      <div id="hint-bar">Devam etmek için dokun</div>
+    </div>
+  </div>
+  <div id="error-box" role="alert"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // GLOBAL ERROR HANDLER
+      // =====================================================================
+      var errorBox = document.getElementById('error-box');
+      function reportError(err) {
+        try {
+          var msg = err && err.message ? err.message : String(err || 'Bilinmeyen hata');
+          if (errorBox) {
+            errorBox.textContent = 'Oyun Hatası: ' + msg;
+            errorBox.style.display = 'block';
+          }
+        } catch (_) {}
+      }
+
+      window.addEventListener('error', function (e) {
+        reportError(e && (e.error || e.message));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        reportError(e && e.reason);
+      });
+
+      // =====================================================================
+      // CORE SETUP & RESPONSIVE DPR CANVAS (Logical 180 x 320 pixel art)
+      // =====================================================================
+      var gameWrap = document.getElementById('game-wrap');
+      var canvas = document.getElementById('game-canvas');
+      var musicBtn = document.getElementById('music-btn');
+      var hintBar = document.getElementById('hint-bar');
+      var ctx = null;
+
+      var W = 180;
+      var H = 320;
+      var TOTAL_SCENES = 13;
+
+      function resizeCanvas() {
+        try {
+          if (!canvas || !gameWrap) return;
+          var dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+          if (ctx) {
+            ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+            ctx.imageSmoothingEnabled = false;
+          }
+        } catch (err) {
+          reportError(err);
+        }
+      }
+
+      try {
+        ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
+        resizeCanvas();
+      } catch (err) {
+        reportError(err);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // =====================================================================
+      // STATE & PARTICLE POOLS
+      // =====================================================================
+      var scene = 0;
+      var nextScene = 0;
+      var fadePhase = 'none'; // 'none' | 'out' | 'in'
+      var fadeAlpha = 0;
+      var elapsed = 0;
+      var lastTime = 0;
+
+      var wrongShake = 0;
+      var wrongMsgTimer = 0;
+      var replayBtnRect = { x: 46, y: 268, w: 88, h: 26 };
+
+      var choiceStars = [
+        { id: 'biraz',  label: 'biraz',  x: 34,  y: 138, r: 22 },
+        { id: 'cok',    label: 'çok',    x: 90,  y: 138, r: 22 },
+        { id: 'sonsuz', label: 'sonsuz', x: 146, y: 138, r: 24 }
+      ];
+
+      var stars = [];
+      var fireflies = [];
+      var hearts = [];
+      var bursts = [];
+      var dustMotes = [];
+
+      function seedParticles() {
+        var i;
+        stars = [];
+        for (i = 0; i < 65; i++) {
+          stars.push({
+            x: (i * 47 + 13) % W,
+            y: (i * 29 + 7) % 185,
+            s: i % 5 === 0 ? 2 : 1,
+            p: i * 0.73,
+            spd: 1.4 + (i % 4) * 0.65
+          });
+        }
+
+        fireflies = [];
+        for (i = 0; i < 16; i++) {
+          fireflies.push({
+            x: 12 + ((i * 37) % (W - 24)),
+            y: 155 + ((i * 23) % 130),
+            p: i * 1.1,
+            spd: 0.7 + (i % 3) * 0.35
+          });
+        }
+
+        hearts = [];
+        for (i = 0; i < 24; i++) {
+          hearts.push({
+            x: (i * 31 + 11) % W,
+            y: (i * 43) % H,
+            vy: 14 + (i % 5) * 4,
+            s: 1 + (i % 2),
+            p: i * 0.9
+          });
+        }
+
+        dustMotes = [];
+        for (i = 0; i < 18; i++) {
+          dustMotes.push({
+            x: (i * 29 + 8) % W,
+            y: (i * 37 + 15) % H,
+            vx: 4 + (i % 3) * 2,
+            vy: 3 + (i % 4) * 1.5,
+            p: i * 0.8
+          });
+        }
+
+        bursts = [];
+      }
+
+      seedParticles();
+
+      function spawnStarBurst(cx, cy) {
+        var colors = ['#fff6c2', '#ffd166', '#ff9ec4', '#ffffff'];
+        for (var i = 0; i < 26; i++) {
+          var ang = (Math.PI * 2 * i) / 26 + (i % 3) * 0.08;
+          var spd = 28 + (i % 5) * 16;
+          bursts.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            life: 0.85,
+            maxLife: 0.85,
+            color: colors[i % colors.length],
+            s: i % 2 === 0 ? 2 : 3
+          });
+        }
+      }
+
+      // =====================================================================
+      // WEB AUDIO API: WARM ACOUSTIC NYLON GUITAR FINGERPICKING ARPEGGIO
+      // =====================================================================
+      var audioCtx = null;
+      var masterGain = null;
+      var guitarTimer = null;
+      var musicOn = false;
+      var chordStep = 0;
+      var noteStep = 0;
+
+      function midiToHz(m) {
+        return 440 * Math.pow(2, (m - 69) / 12);
+      }
+
+      var chords = [
+        [48, 55, 59, 64, 59, 55, 64, 59], // Cmaj7
+        [45, 52, 55, 60, 55, 52, 60, 55], // Am7
+        [41, 48, 52, 57, 52, 48, 57, 52], // Fmaj7
+        [43, 50, 52, 59, 55, 50, 59, 55]  // G6
+      ];
+
+      function ensureAudio() {
+        try {
+          if (!audioCtx) {
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return false;
+            audioCtx = new AC();
+
+            masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.28;
+
+            var delay = audioCtx.createDelay();
+            delay.delayTime.value = 0.34;
+            var feedback = audioCtx.createGain();
+            feedback.gain.value = 0.28;
+            var delayFilter = audioCtx.createBiquadFilter();
+            delayFilter.type = 'lowpass';
+            delayFilter.frequency.value = 1100;
+
+            masterGain.connect(audioCtx.destination);
+            masterGain.connect(delay);
+            delay.connect(delayFilter);
+            delayFilter.connect(feedback);
+            feedback.connect(delay);
+            delayFilter.connect(audioCtx.destination);
+          }
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume();
+          }
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      function pluckGuitar(freq, vol, dur) {
+        try {
+          if (!audioCtx || !masterGain) return;
+          var now = audioCtx.currentTime;
+
+          var osc1 = audioCtx.createOscillator();
+          var osc2 = audioCtx.createOscillator();
+          osc1.type = 'triangle';
+          osc2.type = 'sine';
+          osc1.frequency.setValueAtTime(freq, now);
+          osc2.frequency.setValueAtTime(freq * 1.001, now);
+
+          var filter = audioCtx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(freq * 4.5, now);
+          filter.frequency.exponentialRampToValueAtTime(Math.max(freq * 1.3, 260), now + dur * 0.85);
+
+          var env = audioCtx.createGain();
+          env.gain.setValueAtTime(0.0001, now);
+          env.gain.linearRampToValueAtTime(vol, now + 0.014);
+          env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+          osc1.connect(filter);
+          osc2.connect(filter);
+          filter.connect(env);
+          env.connect(masterGain);
+
+          osc1.start(now);
+          osc2.start(now);
+          osc1.stop(now + dur + 0.05);
+          osc2.stop(now + dur + 0.05);
+        } catch (_) {}
+      }
+
+      function startGuitarLoop() {
+        if (guitarTimer) return;
+        guitarTimer = window.setInterval(function () {
+          if (!musicOn) return;
+          var pattern = chords[chordStep % chords.length];
+          var midi = pattern[noteStep % pattern.length];
+          var isBass = (noteStep === 0);
+          pluckGuitar(midiToHz(midi), isBass ? 0.34 : 0.22, isBass ? 2.1 : 1.45);
+
+          noteStep++;
+          if (noteStep >= pattern.length) {
+            noteStep = 0;
+            chordStep = (chordStep + 1) % chords.length;
+          }
+        }, 390);
+      }
+
+      function toggleMusic() {
+        musicOn = !musicOn;
+        if (musicOn) {
+          var ok = ensureAudio();
+          if (ok) {
+            startGuitarLoop();
+            pluckGuitar(midiToHz(64), 0.2, 1.1);
+          } else {
+            musicOn = false;
+          }
+        }
+        if (musicBtn) {
+          musicBtn.textContent = musicOn ? '♪ Gitar Açık' : '♪ Gitar';
+          musicBtn.classList.toggle('is-on', musicOn);
+        }
+      }
+
+      if (musicBtn) {
+        musicBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          toggleMusic();
+        });
+      }
+
+      // =====================================================================
+      // PIXEL DRAWING HELPERS
+      // =====================================================================
+      function px(x, y, w, h, color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
+      }
+
+      function drawHeart(cx, cy, s, color) {
+        var x = Math.floor(cx);
+        var y = Math.floor(cy);
+        ctx.fillStyle = color;
+        ctx.fillRect(x - 2 * s, y - s, s, s);
+        ctx.fillRect(x - s, y - 2 * s, 2 * s, s);
+        ctx.fillRect(x + s, y - 2 * s, 2 * s, s);
+        ctx.fillRect(x - 3 * s, y, 7 * s, s);
+        ctx.fillRect(x - 2 * s, y + s, 5 * s, s);
+        ctx.fillRect(x - s, y + 2 * s, 3 * s, s);
+        ctx.fillRect(x, y + 3 * s, s, s);
+      }
+
+      function drawStarShape(cx, cy, outerR, innerR, fill, stroke, glowColor) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        if (glowColor) {
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = 12;
+        }
+        ctx.beginPath();
+        for (var i = 0; i < 10; i++) {
+          var r = i % 2 === 0 ? outerR : innerR;
+          var a = -Math.PI / 2 + (i * Math.PI) / 5;
+          var sx = Math.cos(a) * r;
+          var sy = Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (stroke) {
+          ctx.shadowBlur = 0;
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = stroke;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawWrappedText(text, cx, startY, maxW, lineH, font, color, shadowColor) {
+        ctx.save();
+        ctx.font = font;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        var words = text.split(' ');
+        var lines = [];
+        var line = '';
+        for (var i = 0; i < words.length; i++) {
+          var test = line ? line + ' ' + words[i] : words[i];
+          if (ctx.measureText(test).width > maxW && line) {
+            lines.push(line);
+            line = words[i];
+          } else {
+            line = test;
+          }
+        }
+        if (line) lines.push(line);
+
+        var y = startY;
+        for (var j = 0; j < lines.length; j++) {
+          if (shadowColor) {
+            ctx.fillStyle = shadowColor;
+            ctx.fillText(lines[j], cx + 1, y + 1);
+          }
+          ctx.fillStyle = color;
+          ctx.fillText(lines[j], cx, y);
+          y += lineH;
+        }
+        ctx.restore();
+      }
+
+      function drawMirrorFrame(bgColor) {
+        px(0, 0, W, H, '#2a1c26');
+        px(0, 0, W, 120, '#362430');
+        px(0, 120, W, 200, '#261922');
+
+        var grd = ctx.createRadialGradient(90, 148, 12, 90, 148, 115);
+        grd.addColorStop(0, 'rgba(255, 208, 168, 0.16)');
+        grd.addColorStop(1, 'rgba(38, 25, 34, 0)');
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, W, H);
+
+        px(16, 46, 148, 224, '#4d2f24');
+        px(20, 50, 140, 216, '#7a4d38');
+        px(24, 54, 132, 208, '#a66e4e');
+        px(26, 56, 128, 204, '#593628');
+        px(28, 58, 124, 200, bgColor);
+
+        px(16, 46, 8, 8, '#c99369');
+        px(156, 46, 8, 8, '#c99369');
+        px(16, 262, 8, 8, '#c99369');
+        px(156, 262, 8, 8, '#c99369');
+
+        ctx.save();
+        ctx.globalAlpha = 0.09;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(32, 62);
+        ctx.lineTo(54, 62);
+        ctx.lineTo(28, 110);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Reusable matching girl portrait helper (long black hair, brown eyes)
+      function drawMatchingGirlPortrait(cx, cy, scale, opts) {
+        opts = opts || {};
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        // Shoulders & sweater
+        px(-22, 18, 44, 34, opts.shirt || '#9c6384');
+        px(-7, 10, 14, 10, '#f2ccb9');
+
+        // Long black hair back
+        px(-23, -24, 46, 52, '#140e16');
+        px(-26, -14, 7, 44, '#140e16');
+        px(19, -14, 7, 44, '#140e16');
+
+        if (opts.wet) {
+          px(-17, -12, 3, 24, '#0c0810');
+          px(14, -10, 3, 22, '#0c0810');
+        } else if (opts.tousled) {
+          px(-25, -24, 6, 10, '#140e16');
+          px(18, -22, 7, 11, '#140e16');
+        }
+
+        // Face
+        px(-15, -18, 30, 32, '#f5d2c0');
+        px(-12, 13, 24, 3, '#f5d2c0');
+
+        // Bangs
+        px(-17, -24, 34, 11, '#140e16');
+        px(-17, -14, 6, 6, '#140e16');
+        px(11, -14, 6, 6, '#140e16');
+
+        // Brown eyes
+        px(-11, -7, 7, 5, '#ffffff');
+        px(-9, -6, 4, 4, '#633c20');
+        px(-8, -5, 1.5, 1.5, '#ffffff');
+        px(-11, -8, 7, 1.5, '#1f1312');
+
+        px(4, -7, 7, 5, '#ffffff');
+        px(6, -6, 4, 4, '#633c20');
+        px(7, -5, 1.5, 1.5, '#ffffff');
+        px(4, -8, 7, 1.5, '#1f1312');
+
+        if (opts.softTired) {
+          px(-10, -1, 6, 1, 'rgba(195, 150, 145, 0.25)');
+          px(4, -1, 6, 1, 'rgba(195, 150, 145, 0.25)');
+        }
+
+        // Blush
+        var blushAlpha = opts.flushed ? 0.55 : (opts.laughing ? 0.45 : 0.28);
+        px(-13, 0, 6, 3, 'rgba(255, 115, 145, ' + blushAlpha + ')');
+        px(7, 0, 6, 3, 'rgba(255, 115, 145, ' + blushAlpha + ')');
+
+        // Mouth
+        if (opts.laughing) {
+          px(-6, 6, 12, 3, '#c96b74');
+          px(-4, 7, 8, 1.5, '#fff4f7');
+        } else if (opts.smile) {
+          px(-6, 6, 2, 1.5, '#c97870');
+          px(-4, 7.5, 8, 1.5, '#c97870');
+          px(4, 6, 2, 1.5, '#c97870');
+        } else {
+          px(-4, 7, 8, 1.5, '#c97c78');
+        }
+
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // SCENE RENDERERS (0 to 12)
+      // =====================================================================
+      function drawPierScene(isFinal) {
+        var sky = ctx.createLinearGradient(0, 0, 0, 205);
+        sky.addColorStop(0, '#0b0e1d');
+        sky.addColorStop(0.55, '#192244');
+        sky.addColorStop(1, '#2f2d59');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, W, 205);
+
+        for (var i = 0; i < stars.length; i++) {
+          var st = stars[i];
+          var tw = 0.35 + 0.65 * Math.abs(Math.sin(elapsed * st.spd + st.p));
+          ctx.fillStyle = 'rgba(255, 248, 224, ' + tw.toFixed(2) + ')';
+          ctx.fillRect(st.x, st.y, st.s, st.s);
+        }
+
+        var mx = isFinal ? 142 : 148;
+        var my = isFinal ? 40 : 34;
+        ctx.fillStyle = '#fff5cf';
+        ctx.beginPath();
+        ctx.arc(mx, my, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#141c38';
+        ctx.beginPath();
+        ctx.arc(mx - 5, my - 3, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        var sea = ctx.createLinearGradient(0, 205, 0, H);
+        sea.addColorStop(0, '#1b2852');
+        sea.addColorStop(1, '#090c1c');
+        ctx.fillStyle = sea;
+        ctx.fillRect(0, 205, W, H - 205);
+
+        for (var r = 0; r < 16; r++) {
+          var ry = 210 + r * 6;
+          var rw = 16 + Math.sin(elapsed * 2.4 + r * 0.9) * 9;
+          ctx.fillStyle = r % 2 === 0 ? 'rgba(255, 244, 198, 0.32)' : 'rgba(180, 210, 255, 0.16)';
+          ctx.fillRect(Math.floor(mx - rw / 2), ry, Math.floor(rw), 2);
+        }
+
+        px(0, 240, 122, 10, '#2a1d1f');
+        px(0, 240, 122, 2, '#473338');
+        for (var p = 10; p < 120; p += 26) {
+          px(p, 250, 7, 70, '#1b1215');
+        }
+        px(114, 232, 6, 88, '#1b1215');
+
+        var bob = Math.sin(elapsed * 1.8) * 1;
+        px(90, 244, 5, 16, '#1a1524');
+        px(98, 244, 5, 15, '#1a1524');
+        px(86, 224 + bob, 18, 20, '#8d5b7a');
+        px(86, 241 + bob, 18, 3, '#b57ba0');
+        px(88, 210 + bob, 14, 14, '#f0cbb9');
+        px(85, 208 + bob, 16, 8, '#140e16');
+        px(83, 214 + bob, 8, 24, '#140e16');
+        px(81, 226 + bob, 5, 16, '#140e16');
+
+        for (var f = 0; f < fireflies.length; f++) {
+          var ff = fireflies[f];
+          var fx = ff.x + Math.sin(elapsed * ff.spd + ff.p) * 8;
+          var fy = ff.y + Math.cos(elapsed * ff.spd * 0.8 + ff.p) * 5;
+          var fa = 0.25 + 0.65 * Math.abs(Math.sin(elapsed * 2 + ff.p));
+          ctx.fillStyle = 'rgba(255, 236, 153, ' + fa.toFixed(2) + ')';
+          ctx.fillRect(Math.floor(fx), Math.floor(fy), 2, 2);
+        }
+
+        if (!isFinal) {
+          var sx = wrongShake > 0 ? Math.sin(elapsed * 60) * 4 * (wrongShake / 0.35) : 0;
+
+          drawStarShape(90 + sx, 68, 56, 36, '#fff1b8', '#ffd166', 'rgba(255, 225, 130, 0.75)');
+          drawWrappedText(
+            'Seni ne kadar seviyorum sence',
+            90 + sx,
+            62,
+            76,
+            10,
+            'bold 8.5px "Courier New", monospace',
+            '#2e1b33',
+            null
+          );
+
+          for (var c = 0; c < choiceStars.length; c++) {
+            var ch = choiceStars[c];
+            var pulse = 1 + Math.sin(elapsed * 3.1 + c) * 0.05;
+            var isInf = ch.id === 'sonsuz';
+            drawStarShape(
+              ch.x + (isInf ? 0 : sx * 0.6),
+              ch.y,
+              (isInf ? 24 : 22) * pulse,
+              (isInf ? 13 : 12) * pulse,
+              isInf ? '#ffd1e6' : '#fff0b3',
+              isInf ? '#ff85b8' : '#ffd166',
+              isInf ? 'rgba(255, 133, 184, 0.85)' : 'rgba(255, 220, 120, 0.65)'
+            );
+            ctx.save();
+            ctx.font = 'bold 8px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#2d182d';
+            ctx.fillText(ch.label, ch.x + (isInf ? 0 : sx * 0.6), ch.y + 1);
+            ctx.restore();
+          }
+
+          if (wrongMsgTimer > 0) {
+            px(46, 174, 88, 20, 'rgba(38, 18, 42, 0.88)');
+            ctx.strokeStyle = '#ff9ec4';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(46, 174, 88, 20);
+            ctx.font = 'bold 9px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#ffe3ee';
+            ctx.fillText('Tekrar dene!', 90, 184);
+          }
+        } else {
+          for (var h = 0; h < 10; h++) {
+            var hh = hearts[h];
+            drawHeart(hh.x, (hh.y + elapsed * 14) % 210, 1, 'rgba(255, 158, 196, 0.65)');
+          }
+
+          drawWrappedText(
+            'seni çok seviyorum sevgilim',
+            90,
+            66,
+            148,
+            15,
+            'bold 11.5px "Courier New", monospace',
+            '#ffeef5',
+            'rgba(255, 105, 170, 0.7)'
+          );
+          drawHeart(74, 98, 1, '#ff8cb8');
+          drawHeart(90, 98, 1, '#ffbfd8');
+          drawHeart(106, 98, 1, '#ff8cb8');
+
+          px(replayBtnRect.x, replayBtnRect.y, replayBtnRect.w, replayBtnRect.h, 'rgba(28, 20, 48, 0.82)');
+          ctx.strokeStyle = '#ffbfd8';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(replayBtnRect.x, replayBtnRect.y, replayBtnRect.w, replayBtnRect.h);
+          ctx.font = 'bold 9px "Courier New", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#fff0f6';
+          ctx.fillText('Baştan Oyna', replayBtnRect.x + replayBtnRect.w / 2, replayBtnRect.y + replayBtnRect.h / 2 + 0.5);
+        }
+      }
+
+      function drawMirrorGirlScene(mode) {
+        if (mode === 'beach') {
+          drawMirrorFrame('#69a8d6');
+          px(28, 58, 124, 92, '#8ed0f5');
+          px(28, 150, 124, 108, '#2d8ac4');
+          for (var w = 0; w < 10; w++) {
+            var wx = 34 + ((w * 23 + Math.floor(elapsed * 8)) % 108);
+            var wy = 158 + (w % 4) * 14;
+            px(wx, wy, 10, 2, 'rgba(255,255,255,0.45)');
+          }
+          drawMatchingGirlPortrait(90, 158, 1.45, { wet: true, flushed: true, smile: true, shirt: '#e88ba8' });
+          drawWrappedText(
+            'denizde yüzerken kızardığında',
+            90,
+            30,
+            154,
+            11,
+            'bold 9px "Courier New", monospace',
+            '#fff4d6',
+            '#1a2538'
+          );
+        } else if (mode === 'baby') {
+          drawMirrorFrame('#594252');
+          drawMatchingGirlPortrait(90, 154, 1.42, { tousled: true, softTired: true, smile: true, shirt: '#c993a8' });
+
+          var rock = Math.sin(elapsed * 2.0) * 1.5;
+          px(58, 198 + rock, 64, 48, '#f8dce8');
+          px(62, 202 + rock, 56, 40, '#fff0f6');
+          px(76, 196 + rock, 26, 22, '#f7d6c4');
+          px(74, 194 + rock, 6, 4, '#ff9ec4');
+          px(81, 207 + rock, 5, 1, '#5a3a2f');
+          px(92, 207 + rock, 5, 1, '#5a3a2f');
+          px(79, 210 + rock, 4, 2, 'rgba(255, 150, 175, 0.4)');
+          px(94, 210 + rock, 4, 2, 'rgba(255, 150, 175, 0.4)');
+          px(87, 213 + rock, 4, 1, '#c97870');
+
+          drawWrappedText(
+            'bebeğimize bakarken',
+            90,
+            30,
+            154,
+            11,
+            'bold 9.5px "Courier New", monospace',
+            '#ffebf3',
+            '#241422'
+          );
+        } else {
+          drawMirrorFrame('#3c3040');
+          drawMatchingGirlPortrait(90, 158, 1.45, { shirt: '#7a5473' });
+          drawWrappedText(
+            'Bazen kendini kötü ya da çirkin bulduğunu biliyorum',
+            90,
+            26,
+            156,
+            11,
+            'bold 8.5px "Courier New", monospace',
+            '#ffecf4',
+            '#140c18'
+          );
+        }
+      }
+
+      function drawCeilingScene() {
+        var grd = ctx.createRadialGradient(90, 140, 14, 90, 140, 190);
+        grd.addColorStop(0, '#4f3a52');
+        grd.addColorStop(0.55, '#2b2036');
+        grd.addColorStop(1, '#141122');
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, W, H);
+
+        for (var i = 0; i < 24; i++) {
+          var sx = (i * 37 + 15) % W;
+          var sy = (i * 53 + 22) % H;
+          var a = 0.2 + 0.55 * Math.abs(Math.sin(elapsed * 1.9 + i));
+          ctx.fillStyle = 'rgba(255, 232, 180, ' + a.toFixed(2) + ')';
+          ctx.fillRect(sx, sy, 2, 2);
+        }
+
+        drawWrappedText(
+          'ama bana göre hiç değilsin.',
+          90,
+          154,
+          144,
+          16,
+          'bold 11.5px "Courier New", monospace',
+          '#fff2e8',
+          'rgba(255, 168, 204, 0.45)'
+        );
+      }
+
+      function drawMorningScene() {
+        px(0, 0, W, H, '#4a3238');
+        px(0, 0, W, 130, '#664347');
+        px(0, 130, W, 190, '#52363c');
+
+        px(116, 18, 52, 82, '#ffe4be');
+        px(116, 56, 52, 44, '#ffb085');
+        px(141, 18, 2, 82, '#664347');
+        px(116, 58, 52, 2, '#664347');
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 224, 168, 0.2)';
+        ctx.beginPath();
+        ctx.moveTo(116, 18);
+        ctx.lineTo(168, 100);
+        ctx.lineTo(64, 270);
+        ctx.lineTo(6, 190);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        for (var i = 0; i < dustMotes.length; i++) {
+          var dm = dustMotes[i];
+          var dx = (dm.x + elapsed * dm.vx) % W;
+          var dy = (dm.y + Math.sin(elapsed + dm.p) * 8 + H) % H;
+          ctx.fillStyle = 'rgba(255, 245, 210, 0.45)';
+          ctx.fillRect(Math.floor(dx), Math.floor(dy), 2, 2);
+        }
+
+        px(20, 128, 140, 152, '#6b473a');
+        px(24, 132, 132, 144, '#f7eee8');
+        px(32, 136, 116, 38, '#fffaf5');
+        px(38, 140, 104, 28, '#f7dfd0');
+
+        px(54, 140, 72, 42, '#140e16');
+        px(46, 152, 12, 22, '#140e16');
+        px(120, 148, 12, 22, '#140e16');
+        px(70, 148, 40, 32, '#f7d6c4');
+        px(77, 160, 8, 2, '#3d241c');
+        px(95, 160, 8, 2, '#3d241c');
+        px(74, 165, 7, 4, 'rgba(255, 155, 175, 0.35)');
+        px(99, 165, 7, 4, 'rgba(255, 155, 175, 0.35)');
+        px(86, 171, 8, 2, '#c97870');
+
+        px(24, 184, 132, 92, '#eab3ba');
+        px(24, 184, 132, 12, '#fad9de');
+        px(32, 214, 116, 3, '#cf949d');
+        px(40, 244, 100, 3, '#cf949d');
+
+        drawWrappedText(
+          'yeni uyandığında',
+          90,
+          44,
+          120,
+          12,
+          'bold 10px "Courier New", monospace',
+          '#fff5dc',
+          '#3a2126'
+        );
+      }
+
+      function drawHeartsScene() {
+        px(0, 0, W, H, '#240b1c');
+
+        for (var i = 0; i < hearts.length; i++) {
+          var h = hearts[i];
+          var hy = (H - ((h.y + elapsed * h.vy) % (H + 24))) - 10;
+          var hx = h.x + Math.sin(elapsed * 1.4 + h.p) * 5;
+          drawHeart(hx, hy, h.s, i % 3 === 0 ? '#ff9ec4' : (i % 3 === 1 ? '#ffc2dc' : '#f272a8'));
+        }
+
+        px(16, 102, 148, 112, 'rgba(26, 8, 20, 0.72)');
+        ctx.strokeStyle = 'rgba(255, 170, 210, 0.6)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(16, 102, 148, 112);
+
+        drawWrappedText(
+          'Kendini çirkin hissettiğin ve hissedebileceğin her an benim için dünyanın en güzeli olacaksın',
+          90,
+          128,
+          132,
+          15,
+          'bold 9.5px "Courier New", monospace',
+          '#fff0f6',
+          'rgba(255, 90, 160, 0.5)'
+        );
+      }
+
+      function drawBedScene() {
+        px(0, 0, W, H, '#121528');
+        px(0, 0, W, H, 'rgba(90, 110, 190, 0.08)');
+
+        ctx.fillStyle = 'rgba(150, 178, 255, 0.12)';
+        ctx.fillRect(104, 18, 62, 110);
+
+        px(24, 92, 132, 190, '#2a2e4a');
+        px(28, 96, 124, 182, '#3d4368');
+        px(36, 104, 108, 38, '#a6b0d6');
+
+        px(58, 112, 54, 34, '#110e17');
+        px(68, 122, 34, 24, '#e8c4b8');
+        px(76, 132, 6, 2, '#302226');
+        px(44, 146, 92, 106, '#575f8a');
+        px(48, 152, 84, 12, '#737cad');
+
+        px(138, 136, 26, 26, '#23263d');
+        var glow = 0.4 + 0.4 * Math.sin(elapsed * 5);
+        px(145, 142, 12, 16, '#141826');
+        px(147, 144, 8, 12, 'rgba(255, 210, 232, ' + glow.toFixed(2) + ')');
+
+        drawWrappedText(
+          'bazen ufacık atışmalarda bile endişelendiğini biliyorum',
+          90,
+          44,
+          154,
+          13,
+          'bold 9.5px "Courier New", monospace',
+          '#dbe4ff',
+          '#090b18'
+        );
+      }
+
+      function drawPhoneScene() {
+        px(0, 0, W, H, '#0f1224');
+
+        var grd = ctx.createRadialGradient(90, 158, 14, 90, 158, 120);
+        grd.addColorStop(0, 'rgba(255, 180, 220, 0.25)');
+        grd.addColorStop(1, 'rgba(15, 18, 36, 0)');
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, W, H);
+
+        px(30, 56, 120, 208, '#1e2238');
+        px(34, 62, 112, 196, '#2a2440');
+        px(76, 58, 28, 3, '#0b0e1d');
+
+        px(40, 112, 100, 96, '#fff5fa');
+        ctx.strokeStyle = '#ff9ec4';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(40, 112, 100, 96);
+
+        ctx.font = 'bold 9.5px "Courier New", monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#a63a6c';
+        ctx.fillText('♡ Mesaj', 48, 128);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#997a8c';
+        ctx.font = '8px "Courier New", monospace';
+        ctx.fillText('şimdi', 132, 128);
+
+        drawWrappedText(
+          'ama hiçbir şey sana olan sevgimi azaltamaz.',
+          90,
+          156,
+          86,
+          13,
+          'bold 9px "Courier New", monospace',
+          '#2b152a',
+          null
+        );
+      }
+
+      function drawHoldingHandsScene() {
+        var bg = ctx.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, '#271733');
+        bg.addColorStop(1, '#44223b');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+
+        var sway = Math.sin(elapsed * 1.6) * 2;
+        drawMatchingGirlPortrait(56, 186 + sway, 1.05, { smile: true, shirt: '#d988a9' });
+        drawMatchingGirlPortrait(124, 186 - sway, 1.05, { smile: true, shirt: '#b6759c' });
+
+        // Joined hands & glowing heart between them
+        px(78, 224, 24, 9, '#f5d2c0');
+        px(84, 222, 12, 13, '#f0cbb9');
+        drawHeart(90, 206 + Math.sin(elapsed * 3) * 2, 1.4, '#ff9ec4');
+
+        drawWrappedText(
+          'yanıma yakışmayacağını düşünmene de sinirleniyorum biliyor musun?',
+          90,
+          56,
+          156,
+          14,
+          'bold 9.5px "Courier New", monospace',
+          '#fff0f6',
+          '#1c0d1c'
+        );
+      }
+
+      function drawPolaroidScene(withPartner) {
+        var bg = ctx.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, '#211829');
+        bg.addColorStop(1, '#362236');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Soft sparkle dots in empty spaces
+        for (var i = 0; i < 12; i++) {
+          var sx = (i * 41 + 14) % W;
+          var sy = (i * 59 + 18) % H;
+          var a = 0.25 + 0.55 * Math.abs(Math.sin(elapsed * 2.2 + i));
+          ctx.fillStyle = 'rgba(255, 225, 240, ' + a.toFixed(2) + ')';
+          ctx.fillRect(sx, sy, 2, 2);
+        }
+
+        // Polaroid frame
+        var tilt = withPartner ? 0.03 : -0.03;
+        ctx.save();
+        ctx.translate(90, 174);
+        ctx.rotate(tilt);
+
+        // Drop shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fillRect(-56, -68, 116, 144);
+
+        // White polaroid paper
+        px(-60, -72, 120, 144, '#fff8f2');
+        // Photo inner area
+        px(-52, -64, 104, 104, withPartner ? '#f6d8e4' : '#e6d8e8');
+
+        if (!withPartner) {
+          drawMatchingGirlPortrait(0, -4, 1.35, { smile: true, shirt: '#a86b8e' });
+        } else {
+          drawMatchingGirlPortrait(-23, -2, 0.92, { laughing: true, shirt: '#e089ad' });
+          drawMatchingGirlPortrait(23, -2, 0.92, { laughing: true, shirt: '#b9739c' });
+          px(-12, 28, 24, 7, '#f5d2c0');
+          drawHeart(0, 16, 1, '#ff7eb3');
+        }
+
+        // Tiny polaroid caption strip
+        ctx.fillStyle = '#5c4654';
+        ctx.font = 'bold 7.5px "Courier New", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(withPartner ? 'biz ♥' : 'sen ♥', 0, 56);
+        ctx.restore();
+
+        if (!withPartner) {
+          drawWrappedText(
+            'nasıl olursan ol',
+            90,
+            48,
+            154,
+            13,
+            'bold 11px "Courier New", monospace',
+            '#fff2f8',
+            '#180e1a'
+          );
+        } else {
+          drawWrappedText(
+            'yanıma senden başka kimseyi yakıştırmayacağım zaten sevgilim',
+            90,
+            42,
+            160,
+            12,
+            'bold 8.5px "Courier New", monospace',
+            '#fff2f8',
+            '#180e1a'
+          );
+        }
+      }
+
+      // =====================================================================
+      // TRANSITIONS & INPUT HANDLING
+      // =====================================================================
+      function goToScene(target) {
+        if (fadePhase !== 'none') return;
+        nextScene = target;
+        fadePhase = 'out';
+      }
+
+      function updateHintVisibility() {
+        if (!hintBar) return;
+        hintBar.style.display = (scene === 0 || scene === TOTAL_SCENES - 1) ? 'none' : 'block';
+      }
+
+      function handleTap(clientX, clientY) {
+        if (fadePhase !== 'none') return;
+        var rect = canvas.getBoundingClientRect();
+        var x = ((clientX - rect.left) / rect.width) * W;
+        var y = ((clientY - rect.top) / rect.height) * H;
+
+        if (scene === 0) {
+          for (var i = 0; i < choiceStars.length; i++) {
+            var ch = choiceStars[i];
+            var dx = x - ch.x;
+            var dy = y - ch.y;
+            if (dx * dx + dy * dy <= (ch.r + 6) * (ch.r + 6)) {
+              if (ch.id === 'sonsuz') {
+                spawnStarBurst(ch.x, ch.y);
+                if (musicOn) pluckGuitar(midiToHz(72), 0.25, 1.4);
+                goToScene(1);
+              } else {
+                wrongShake = 0.35;
+                wrongMsgTimer = 1.6;
+                if (musicOn) pluckGuitar(midiToHz(50), 0.16, 0.5);
+              }
+              return;
+            }
+          }
+          return;
+        }
+
+        if (scene === TOTAL_SCENES - 1) {
+          if (musicOn) pluckGuitar(midiToHz(64), 0.22, 1.2);
+          goToScene(0);
+          return;
+        }
+
+        if (musicOn) pluckGuitar(midiToHz(60 + (scene % 12)), 0.18, 0.9);
+        goToScene(scene + 1);
+      }
+
+      if (gameWrap) {
+        gameWrap.addEventListener('click', function (e) {
+          if (e.target === musicBtn) return;
+          handleTap(e.clientX, e.clientY);
+        });
+      }
+
+      // =====================================================================
+      // MAIN RENDER LOOP
+      // =====================================================================
+      function frame(ts) {
+        try {
+          if (!lastTime) lastTime = ts;
+          var dt = Math.min(0.05, Math.max(0, (ts - lastTime) / 1000));
+          lastTime = ts;
+          elapsed += dt;
+
+          if (wrongShake > 0) wrongShake = Math.max(0, wrongShake - dt);
+          if (wrongMsgTimer > 0) wrongMsgTimer = Math.max(0, wrongMsgTimer - dt);
+
+          if (fadePhase === 'out') {
+            fadeAlpha += dt * 2.8;
+            if (fadeAlpha >= 1) {
+              fadeAlpha = 1;
+              scene = nextScene;
+              updateHintVisibility();
+              fadePhase = 'in';
+            }
+          } else if (fadePhase === 'in') {
+            fadeAlpha -= dt * 2.8;
+            if (fadeAlpha <= 0) {
+              fadeAlpha = 0;
+              fadePhase = 'none';
+            }
+          }
+
+          for (var b = bursts.length - 1; b >= 0; b--) {
+            var p = bursts[b];
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += 45 * dt;
+            p.life -= dt;
+            if (p.life <= 0) bursts.splice(b, 1);
+          }
+
+          if (ctx) {
+            ctx.clearRect(0, 0, W, H);
+            switch (scene) {
+              case 0:  drawPierScene(false); break;
+              case 1:  drawMirrorGirlScene('normal'); break;
+              case 2:  drawCeilingScene(); break;
+              case 3:  drawMirrorGirlScene('beach'); break;
+              case 4:  drawMirrorGirlScene('baby'); break;
+              case 5:  drawMorningScene(); break;
+              case 6:  drawHeartsScene(); break;
+              case 7:  drawBedScene(); break;
+              case 8:  drawPhoneScene(); break;
+              case 9:  drawHoldingHandsScene(); break;
+              case 10: drawPolaroidScene(false); break;
+              case 11: drawPolaroidScene(true); break;
+              case 12: drawPierScene(true); break;
+              default: drawPierScene(false); break;
+            }
+
+            for (var k = 0; k < bursts.length; k++) {
+              var pt = bursts[k];
+              ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+              px(pt.x, pt.y, pt.s, pt.s, pt.color);
+            }
+            ctx.globalAlpha = 1;
+
+            if (fadeAlpha > 0) {
+              ctx.fillStyle = 'rgba(11, 14, 29, ' + fadeAlpha.toFixed(3) + ')';
+              ctx.fillRect(0, 0, W, H);
+            }
+          }
+        } catch (err) {
+          reportError(err);
+          return;
+        }
+
+        window.requestAnimationFrame(frame);
+      }
+
+      updateHintVisibility();
+      window.requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
